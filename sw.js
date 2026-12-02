@@ -1,5 +1,5 @@
 /* KLH Retro Arcade — service worker */
-const CACHE_VERSION = "klh-arcade-v1.4";
+const CACHE_VERSION = "klh-arcade-v1.5";
 const PRECACHE = [
   "./",
   "./index.html",

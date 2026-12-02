@@ -12,7 +12,9 @@ const ROWS = 15;
 const ROW_HOME = 1;
 const ROW_MEDIAN = 7;
 const ROW_START = 14;
-const LIFE_FRAMES = 40 * 60;
+// One life lasts a full minute. 40 s was short enough that a cautious player
+// could run out of time while standing safely on the median.
+const LIFE_FRAMES = 60 * 60;
 
 const HOME_SLOTS = [2, 6, 10, 14, 18];
 const HOP_FRAMES = 7;
@@ -25,6 +27,12 @@ const DIRECTIONS = {
 };
 
 const CAR_COLORS = ["#ff5f6d", "#ffd166", "#4d9fff", "#9b5de5", "#00f5d4"];
+
+// Cars keep the colour they spawned with. Colouring by array index made every
+// car change colour the moment another car scrolled off the lane.
+function randomCarColor() {
+    return CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+}
 
 function rowY(row) {
     return row * TILE + TILE / 2;
@@ -68,7 +76,7 @@ function createLanes(level) {
             const width = lane.width * TILE;
             const items = [];
             for (let x = -width; x < canvas.width + width; x += lane.gap) {
-                items.push({ x: x + Math.random() * lane.gap * 0.35, w: width });
+                items.push({ x: x + Math.random() * lane.gap * 0.35, w: width, color: randomCarColor() });
             }
             return {
                 ...lane,
@@ -98,6 +106,8 @@ function createState() {
         bestRow: ROW_START,
         timeLeft: LIFE_FRAMES,
         deathTimer: 0,
+        deathCause: null,
+        safeTimer: 0,
         levelTimer: 0,
         levelBonus: 0,
         anim: 0,
@@ -215,13 +225,16 @@ function resetFrog() {
     state.player = makeFrog();
     state.bestRow = ROW_START;
     state.timeLeft = LIFE_FRAMES;
+    state.deathCause = null;
+    state.safeTimer = 0;
     state.queue = null;
 }
 
-function startDeath(sound = "crash") {
+function startDeath(sound = "crash", cause = "hit") {
     if (state.phase !== "playing") return;
     state.phase = "dying";
     state.deathTimer = 70;
+    state.deathCause = cause;
     state.queue = null;
     audio.play(sound);
 }
@@ -239,7 +252,7 @@ function tryHome() {
     });
 
     if (slot === -1 || state.homes[slot]) {
-        startDeath();
+        startDeath("crash", "home");
         return;
     }
 
@@ -274,10 +287,18 @@ function land() {
         audio.play("score");
     }
 
+    // The median is a rest stop: reaching it refills the life clock, so a
+    // player can pause and read the river instead of being killed by the timer.
+    if (p.row === ROW_MEDIAN) {
+        state.timeLeft = LIFE_FRAMES;
+        state.safeTimer = 60;
+        audio.play("ding");
+    }
+
     if (p.row >= 2 && p.row <= 6) {
         const lane = state.lanes.river.find((item) => item.row === p.row);
         if (!lane || !laneUnderPlayer(lane)) {
-            startDeath("splash");
+            startDeath("splash", "water");
         }
     }
 }
@@ -310,12 +331,12 @@ function checkCollisions() {
         const lane = state.lanes.river.find((item) => item.row === p.row);
         const log = lane ? laneUnderPlayer(lane) : null;
         if (!log) {
-            startDeath();
+            startDeath("splash", "water");
             return;
         }
         p.x += lane.dir * lane.speed;
         if (p.x < 4 || p.x > canvas.width - 4) {
-            startDeath("splash");
+            startDeath("splash", "water");
             return;
         }
     }
@@ -326,7 +347,11 @@ function updateLanes(lanes) {
         lane.timer -= 1;
         if (lane.timer <= 0) {
             const width = lane.width * TILE;
-            lane.items.push({ x: lane.dir > 0 ? -width - 10 : canvas.width + 10, w: width });
+            lane.items.push({
+                x: lane.dir > 0 ? -width - 10 : canvas.width + 10,
+                w: width,
+                color: randomCarColor()
+            });
             lane.timer = (lane.gap + Math.random() * 160) / lane.speed;
         }
 
@@ -394,8 +419,9 @@ function update() {
     }
 
     state.timeLeft -= 1;
+    if (state.safeTimer > 0) state.safeTimer -= 1;
     if (state.timeLeft <= 0) {
-        startDeath();
+        startDeath("timeup", "time");
         return;
     }
 
@@ -562,11 +588,11 @@ function drawLog(item, row, kind) {
     }
 }
 
-function drawCar(item, row, index) {
+function drawCar(item, row) {
     const y = row * TILE + 9;
     const h = TILE - 18;
 
-    ctx.fillStyle = CAR_COLORS[index % CAR_COLORS.length];
+    ctx.fillStyle = item.color;
     roundRectPath(item.x, y, item.w, h, 7);
     ctx.fill();
 
@@ -588,9 +614,12 @@ function drawFrog(x, y, scale = 1) {
     const s = 15 * scale;
 
     ctx.fillStyle = "#39ff14";
+    ctx.strokeStyle = "#04120a";
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(x, y + 2, s, s * 0.85, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
     ctx.fillStyle = "#2bd60f";
     ctx.beginPath();
@@ -635,13 +664,65 @@ function drawPlayer() {
     drawFrog(p.x, rowY(p.row));
 }
 
+const DEATH_TEXT = {
+    time: "TIME UP!",
+    water: "SPLASH!",
+    home: "MISSED PAD"
+};
+
+function drawFrogStatus() {
+    if (state.phase === "dying") {
+        const text = DEATH_TEXT[state.deathCause];
+        if (!text) return;
+        const p = state.player;
+        const x = Math.min(canvas.width - 70, Math.max(70, p.x));
+        const y = p.row <= ROW_HOME ? rowY(p.row) + 34 : rowY(p.row) - 26;
+        ctx.font = "10px 'Press Start 2P'";
+        ctx.textAlign = "center";
+        ctx.fillStyle = state.deathCause === "time" ? "#ff5f6d" : "#ffd166";
+        ctx.fillText(text, x, y);
+        ctx.textAlign = "left";
+        return;
+    }
+
+    if (state.phase === "playing" && state.safeTimer > 0) {
+        const alpha = Math.min(1, state.safeTimer / 20);
+        ctx.font = "8px 'Press Start 2P'";
+        ctx.textAlign = "center";
+        ctx.fillStyle = `rgba(57, 255, 20, ${alpha})`;
+        ctx.fillText("+TIME", state.player.x, rowY(state.player.row) - 22);
+        ctx.textAlign = "left";
+    }
+}
+
 function drawTimer() {
-    const ratio = Math.max(0, state.timeLeft / LIFE_FRAMES);
-    const width = canvas.width - 24;
+    const ratio = Math.max(0, Math.min(1, state.timeLeft / LIFE_FRAMES));
+    const x = 12;
+    const y = 30;
+    const w = canvas.width - 24;
+    const h = 9;
+    const low = ratio <= 0.3;
+
+    ctx.font = "8px 'Press Start 2P'";
+    ctx.textAlign = "left";
+    ctx.fillStyle = low ? "#ff5f6d" : "#8fd8ff";
+    ctx.fillText("TIME", x, y - 3);
+    ctx.textAlign = "right";
+    ctx.fillText(Math.ceil(Math.max(0, state.timeLeft) / 60) + "s", x + w, y - 3);
+    ctx.textAlign = "left";
+
     ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
-    ctx.fillRect(12, 30, width, 6);
-    ctx.fillStyle = ratio > 0.35 ? "#39ff14" : "#ff5f6d";
-    ctx.fillRect(12, 30, width * ratio, 6);
+    ctx.fillRect(x, y, w, h);
+
+    const pulse = low ? 0.45 + 0.55 * Math.abs(Math.sin(state.anim * 0.2)) : 1;
+    ctx.fillStyle = low ? `rgba(255, 95, 109, ${pulse})` : "#39ff14";
+    ctx.fillRect(x, y, w * ratio, h);
+
+    if (low) {
+        ctx.strokeStyle = "rgba(255, 95, 109, 0.7)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 0.5, y - 0.5, w + 1, h + 1);
+    }
 }
 
 function drawHud() {
@@ -668,13 +749,14 @@ function draw() {
     drawHomes();
 
     for (const lane of state.lanes.road) {
-        lane.items.forEach((item, index) => drawCar(item, lane.row, index));
+        lane.items.forEach((item) => drawCar(item, lane.row));
     }
     for (const lane of state.lanes.river) {
         lane.items.forEach((item) => drawLog(item, lane.row, lane.kind));
     }
 
     drawPlayer();
+    drawFrogStatus();
     drawHud();
 
     if (state.phase === "ready") {

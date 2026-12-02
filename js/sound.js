@@ -171,6 +171,12 @@ export class SoundManager {
             score: () => {
                 this.tone(660, 0.06, "square", 0.12);
                 setTimeout(() => this.tone(880, 0.08, "square", 0.14), 60);
+            },
+            timeup: () => {
+                this.tone(660, 0.12, "square", 0.16);
+                setTimeout(() => this.tone(520, 0.12, "square", 0.16), 130);
+                setTimeout(() => this.tone(390, 0.16, "square", 0.16), 260);
+                setTimeout(() => this.tone(260, 0.3, "sawtooth", 0.18, 120), 400);
             }
         };
 
