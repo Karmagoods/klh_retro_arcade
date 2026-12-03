@@ -18,9 +18,13 @@ const WEAPONS = [
 const LEVELS = {
     1: {
         name: "DESERT OUTPOST",
+        tagline: "GRUNTS & SNIPERS",
         bgTop:    "#c8a96e",
         bgBottom: "#8a5c2e",
+        horizon:  "#a07040",
+        accent:   "#e8c47a",
         sceneryType: "desert",
+        spawnInterval: 70,
         waves: [
             { grunts: 5, snipers: 0, tanks: 0, helis: 0 },
             { grunts: 7, snipers: 2, tanks: 0, helis: 0 },
@@ -31,9 +35,13 @@ const LEVELS = {
     },
     2: {
         name: "URBAN RUINS",
+        tagline: "TANKS & HELICOPTERS",
         bgTop:    "#1e1e2e",
         bgBottom: "#0a0a14",
+        horizon:  "#333355",
+        accent:   "#ff6666",
         sceneryType: "urban",
+        spawnInterval: 50,
         waves: [
             { grunts: 8,  snipers: 3, tanks: 1, helis: 0 },
             { grunts: 10, snipers: 4, tanks: 2, helis: 1 },
@@ -41,8 +49,27 @@ const LEVELS = {
             { grunts: 8,  snipers: 6, tanks: 3, helis: 2 },
             { grunts: 10, snipers: 6, tanks: 3, helis: 2 }
         ]
+    },
+    3: {
+        name: "FROZEN FRONT",
+        tagline: "ELITE BLIZZARD",
+        bgTop:    "#3a6a8f",
+        bgBottom: "#0e2233",
+        horizon:  "#6fa8cc",
+        accent:   "#7fe3ff",
+        sceneryType: "arctic",
+        spawnInterval: 40,
+        waves: [
+            { grunts: 10, snipers: 4, tanks: 2, helis: 1 },
+            { grunts: 12, snipers: 5, tanks: 3, helis: 2 },
+            { grunts: 12, snipers: 6, tanks: 3, helis: 2 },
+            { grunts: 10, snipers: 7, tanks: 4, helis: 3 },
+            { grunts: 14, snipers: 8, tanks: 4, helis: 3 }
+        ]
     }
 };
+
+const LEVEL_COUNT = Object.keys(LEVELS).length;
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 function shuffle(arr) {
@@ -67,12 +94,18 @@ function generateScenery(lvl) {
     const type = LEVELS[lvl].sceneryType;
     for (let i = 0; i < 10; i++) {
         const side = Math.random() < 0.5 ? "left" : "right";
+        let kind;
+        if (type === "desert") {
+            kind = Math.random() < 0.55 ? "palm" : "rock";
+        } else if (type === "arctic") {
+            kind = Math.random() < 0.6 ? "pine" : "ice";
+        } else {
+            kind = Math.random() < 0.5 ? "rubble" : "barrel";
+        }
         items.push({
             x: side === "left" ? 10 + Math.random() * 60 : canvas.width - 70 + Math.random() * 60,
             y: Math.random() * canvas.height,
-            kind: type === "desert"
-                ? (Math.random() < 0.55 ? "palm" : "rock")
-                : (Math.random() < 0.5  ? "rubble" : "barrel"),
+            kind,
             size: 12 + Math.random() * 18
         });
     }
@@ -85,13 +118,14 @@ function createState(lvl, carryScore = 0) {
         phase: "playing",    // playing | paused | wavecomplete | levelcomplete | gameover | victory
         level: lvl,
         score: carryScore,
+        levelStartScore: carryScore,
         highScore: getBest("army"),
         wave: 0,             // 0-indexed
         wavePhase: "spawning", // spawning | fighting | ending
         waveTimer: 0,
         enemyQueue: buildWaveQueue(LEVELS[lvl].waves[0]),
         spawnTimer: 0,
-        spawnInterval: lvl === 1 ? 70 : 50,
+        spawnInterval: LEVELS[lvl].spawnInterval,
         player: {
             x: canvas.width / 2,
             y: canvas.height - 70,
@@ -116,12 +150,15 @@ function createState(lvl, carryScore = 0) {
 
 let state = null;
 let globalPhase = "levelselect"; // levelselect | ingame
+let selectedLevel = 1;
+let navLeftHeld = false;
+let navRightHeld = false;
 
 const input = {
     left: false, right: false, up: false, down: false,
     fire: false, cycleWeapon: false,
     start: false, pause: false, menu: false, restart: false,
-    level1: false, level2: false
+    level1: false, level2: false, level3: false
 };
 
 // ─── INPUT ────────────────────────────────────────────────────────────────────
@@ -135,6 +172,7 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "z" || e.key === "Z") input.cycleWeapon = true;
     if (e.key === "1") input.level1 = true;
     if (e.key === "2") input.level2 = true;
+    if (e.key === "3") input.level3 = true;
     if (e.key === "p" || e.key === "P") input.pause = true;
     if (e.key === "Escape") {
         if (state && state.phase === "playing") input.pause = true;
@@ -302,7 +340,7 @@ function startNextWave() {
     const lvlDef = LEVELS[state.level];
     if (state.wave >= lvlDef.waves.length) {
         // All waves done
-        if (state.level === 1) {
+        if (state.level < LEVEL_COUNT) {
             state.phase = "levelcomplete";
         } else {
             state.highScore = recordScore("army", Math.floor(state.score));
@@ -350,13 +388,15 @@ function update() {
         }
         return;
     }
+    if (state.phase === "paused") return;
     if (state.phase === "levelcomplete" || state.phase === "gameover" ||
-        state.phase === "victory" || state.phase === "paused") {
+        state.phase === "victory") {
         if (input.restart) {
             input.restart = false;
             if (state.phase === "levelcomplete") {
-                const prevScore = state.score;
-                state = createState(2, prevScore);
+                state = createState(state.level + 1, state.score);
+            } else if (state.phase === "gameover") {
+                state = createState(state.level, state.levelStartScore);
             } else {
                 globalPhase = "levelselect";
                 state = null;
@@ -557,7 +597,7 @@ function drawBackground() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // Ground horizon line
-    ctx.strokeStyle = state.level === 1 ? "#a07040" : "#333355";
+    ctx.strokeStyle = lvlDef.horizon;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, canvas.height * 0.45);
@@ -599,6 +639,46 @@ function drawBackground() {
             ctx.fillStyle = "#222";
             ctx.fillRect(s.x - s.size * 0.4, s.y - s.size * 0.5, s.size * 0.8, 4);
             ctx.fillRect(s.x - s.size * 0.4, s.y - s.size * 0.2, s.size * 0.8, 4);
+        } else if (s.kind === "pine") {
+            // Trunk
+            ctx.fillStyle = "#5b3a1e";
+            ctx.fillRect(s.x - 3, s.y - s.size * 0.2, 6, s.size * 0.8);
+            // Snow-laden tiers
+            for (let i = 0; i < 3; i++) {
+                const half = s.size * (0.7 - i * 0.16);
+                const topY = s.y - s.size * (0.25 + i * 0.38);
+                ctx.fillStyle = i === 2 ? "#2f7a5a" : "#1f5e46";
+                ctx.beginPath();
+                ctx.moveTo(s.x, topY - s.size * 0.3);
+                ctx.lineTo(s.x - half, topY + s.size * 0.3);
+                ctx.lineTo(s.x + half, topY + s.size * 0.3);
+                ctx.closePath();
+                ctx.fill();
+            }
+            // Snow cap
+            ctx.fillStyle = "#eaf6ff";
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y - s.size * 1.5);
+            ctx.lineTo(s.x - s.size * 0.22, s.y - s.size * 1.12);
+            ctx.lineTo(s.x + s.size * 0.22, s.y - s.size * 1.12);
+            ctx.closePath();
+            ctx.fill();
+        } else if (s.kind === "ice") {
+            ctx.fillStyle = "#9fd8ef";
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y - s.size);
+            ctx.lineTo(s.x + s.size * 0.5, s.y);
+            ctx.lineTo(s.x, s.y + s.size * 0.2);
+            ctx.lineTo(s.x - s.size * 0.5, s.y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "#d9f3ff";
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y - s.size);
+            ctx.lineTo(s.x + s.size * 0.18, s.y - s.size * 0.2);
+            ctx.lineTo(s.x - s.size * 0.08, s.y - s.size * 0.15);
+            ctx.closePath();
+            ctx.fill();
         }
     });
 }
@@ -813,9 +893,9 @@ function drawHUD() {
     ctx.fillText("WAVE " + (state.wave + 1) + " / " + lvlDef.waves.length, 16, 50);
 
     // Level name
-    ctx.fillStyle = lvlDef.bgTop === "#c8a96e" ? "#e8c47a" : "#ff6666";
+    ctx.fillStyle = lvlDef.accent;
     ctx.font = "10px 'Press Start 2P'";
-    ctx.fillText(lvlDef.name, 16, 70);
+    ctx.fillText("LEVEL " + state.level + " · " + lvlDef.name, 16, 70);
 
     // HP hearts
     ctx.font = "18px 'Press Start 2P'";
@@ -841,6 +921,22 @@ function drawHUD() {
 }
 
 // ─── DRAW LEVEL-SELECT SCREEN ─────────────────────────────────────────────────
+function levelCards() {
+    return Object.keys(LEVELS).map((key, i) => {
+        const num = Number(key);
+        const def = LEVELS[num];
+        return {
+            num,
+            name: def.name,
+            sub: def.tagline,
+            col: def.accent,
+            cx: canvas.width / 2 + (i - 1) * 250,
+            cy: 240,
+            key: "PRESS " + num
+        };
+    });
+}
+
 function drawLevelSelect() {
     ctx.fillStyle = "#050816";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -856,37 +952,41 @@ function drawLevelSelect() {
     ctx.fillText("SELECT LEVEL", canvas.width / 2, 160);
 
     // Level cards
-    const cards = [
-        { num: 1, name: "DESERT OUTPOST", sub: "GRUNTS & SNIPERS",  col: "#c8a96e", key: "PRESS 1" },
-        { num: 2, name: "URBAN RUINS",    sub: "TANKS & HELICOPTERS", col: "#5566aa", key: "PRESS 2" }
-    ];
-    cards.forEach((c, i) => {
-        const cx = canvas.width / 2 - 220 + i * 300;
-        const cy = 240;
+    levelCards().forEach((c) => {
+        const selected = c.num === selectedLevel;
         // Card bg
-        ctx.fillStyle = "rgba(0,0,0,0.5)";
-        ctx.fillRect(cx - 110, cy - 10, 220, 160);
+        ctx.fillStyle = selected ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.5)";
+        ctx.fillRect(c.cx - 110, c.cy - 10, 220, 160);
         ctx.strokeStyle = c.col;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(cx - 110, cy - 10, 220, 160);
+        ctx.lineWidth = selected ? 4 : 2;
+        ctx.strokeRect(c.cx - 110, c.cy - 10, 220, 160);
+        if (selected) {
+            ctx.fillStyle = c.col;
+            ctx.font = "10px 'Press Start 2P'";
+            ctx.fillText("▶", c.cx - 94, c.cy + 16);
+        }
         // Level num
         ctx.font = "32px 'Press Start 2P'";
         ctx.fillStyle = c.col;
-        ctx.fillText("L" + c.num, cx, cy + 50);
+        ctx.fillText("L" + c.num, c.cx, c.cy + 50);
         // Name
         ctx.font = "10px 'Press Start 2P'";
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(c.name, cx, cy + 80);
+        ctx.fillText(c.name, c.cx, c.cy + 80);
         ctx.fillStyle = "rgba(255,255,255,0.5)";
-        ctx.fillText(c.sub, cx, cy + 100);
+        ctx.font = "8px 'Press Start 2P'";
+        ctx.fillText(c.sub, c.cx, c.cy + 102);
         // Key hint
         ctx.fillStyle = c.col;
-        ctx.fillText(c.key, cx, cy + 128);
+        ctx.font = "8px 'Press Start 2P'";
+        ctx.fillText(c.key, c.cx, c.cy + 128);
     });
 
     ctx.font = "10px 'Press Start 2P'";
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.fillText("TAP A LEVEL · ARROWS TO CHOOSE · ENTER TO START", canvas.width / 2, canvas.height - 50);
     ctx.fillStyle = "rgba(255,255,255,0.4)";
-    ctx.fillText("ARROWS / WASD · SPACE FIRE · Z WEAPON", canvas.width / 2, canvas.height - 30);
+    ctx.fillText("ARROWS / WASD · SPACE FIRE · Z WEAPON", canvas.width / 2, canvas.height - 24);
 
     ctx.textAlign = "left";
 }
@@ -916,20 +1016,20 @@ function draw() {
             "WAVE " + nextWave + " OF " + total + " INCOMING"
         ]);
     } else if (state.phase === "levelcomplete") {
-        drawOverlay(ctx, canvas, "LEVEL 1 CLEAR!", [
+        drawOverlay(ctx, canvas, "LEVEL " + state.level + " CLEAR!", [
             "SCORE " + Math.floor(state.score),
-            "PRESS ENTER FOR LEVEL 2",
+            "PRESS ENTER FOR LEVEL " + (state.level + 1),
             "OR ESC FOR MENU"
         ]);
     } else if (state.phase === "gameover") {
         drawOverlay(ctx, canvas, "GAME OVER", [
             "SCORE " + Math.floor(state.score),
             "BEST  " + state.highScore,
-            "PRESS ENTER TO RETRY"
+            "PRESS ENTER TO RETRY LEVEL " + state.level
         ]);
     } else if (state.phase === "victory") {
         drawOverlay(ctx, canvas, "VICTORY!", [
-            "BOTH LEVELS CLEARED!",
+            "ALL " + LEVEL_COUNT + " LEVELS CLEARED!",
             "SCORE " + Math.floor(state.score),
             "BEST  " + state.highScore,
             "PRESS ENTER FOR MENU"
@@ -938,21 +1038,55 @@ function draw() {
 }
 
 // ─── LEVEL SELECT LOGIC ────────────────────────────────────────────────────────
+function startLevel(lvl) {
+    selectedLevel = Math.max(1, Math.min(LEVEL_COUNT, lvl));
+    globalPhase = "ingame";
+    state = createState(selectedLevel);
+    input.level1 = input.level2 = input.level3 = input.start = false;
+    audio.play("vroom");
+}
+
 function handleLevelSelect() {
     if (input.menu) { window.location.href = "../index.html"; return; }
 
-    let chosen = 0;
-    if (input.level1 || input.start) chosen = 1;
-    if (input.level2) chosen = 2;
-
-    input.level1 = input.level2 = input.start = false;
-
-    if (chosen > 0) {
-        globalPhase = "ingame";
-        state = createState(chosen);
-        audio.play("vroom");
+    // Keyboard or on-screen left/right changes the highlighted level.
+    if (input.left && !navLeftHeld) {
+        selectedLevel = Math.max(1, selectedLevel - 1);
+        audio.play("select");
     }
+    if (input.right && !navRightHeld) {
+        selectedLevel = Math.min(LEVEL_COUNT, selectedLevel + 1);
+        audio.play("select");
+    }
+    navLeftHeld = input.left;
+    navRightHeld = input.right;
+
+    let chosen = 0;
+    if (input.level1) chosen = 1;
+    if (input.level2) chosen = 2;
+    if (input.level3) chosen = 3;
+    if (input.start) chosen = selectedLevel;
+
+    input.level1 = input.level2 = input.level3 = input.start = false;
+
+    if (chosen > 0) startLevel(chosen);
 }
+
+// Tap/click a level card to select and start it (mobile-friendly).
+canvas.addEventListener("click", (e) => {
+    if (globalPhase !== "levelselect") return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+    for (const card of levelCards()) {
+        if (x >= card.cx - 110 && x <= card.cx + 110 &&
+            y >= card.cy - 10 && y <= card.cy + 150) {
+            audio.unlock();
+            startLevel(card.num);
+            return;
+        }
+    }
+});
 
 // ─── MAIN LOOP ────────────────────────────────────────────────────────────────
 function loop() {
